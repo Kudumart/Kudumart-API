@@ -11,6 +11,10 @@ class Order extends Model {
   public shippingAddress!: string;
   public refId!: string; // Reference ID from payment
   public deliveryCode!: string | null;
+  public paymentMethod!: string;
+  public paymentStatus!: string;
+  public podCollectedAt?: Date | null;
+  public podCollectedBy?: string | null;
   public createdAt?: Date;
   public updatedAt?: Date;
 
@@ -70,6 +74,24 @@ const initModel = (sequelize: Sequelize) => {
       },
       deliveryCode: {
         type: DataTypes.STRING,
+        allowNull: true,
+      },
+      paymentMethod: {
+        type: DataTypes.STRING(32),
+        allowNull: false,
+        defaultValue: 'online',
+      },
+      paymentStatus: {
+        type: DataTypes.STRING(32),
+        allowNull: false,
+        defaultValue: 'paid',
+      },
+      podCollectedAt: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+      podCollectedBy: {
+        type: DataTypes.STRING(120),
         allowNull: true,
       },
     },

@@ -2,6 +2,7 @@
 import { Router } from "express";
 import * as userController from "../controllers/userController";
 import * as installmentController from "../controllers/installmentController";
+import * as podController from "../controllers/podController";
 import * as vendorController from "../controllers/vendorController";
 import authMiddleware, { optionalAuthMiddleware } from "../middlewares/authMiddleware";
 import authorizeCustomer from "../middlewares/authorizeCustomer";
@@ -122,6 +123,11 @@ userRoutes.get(
 	userController.calculateAliexpressDeliveryFee,
 );
 userRoutes.post("/checkout", authMiddleware, userController.checkout);
+userRoutes.post(
+	"/checkout/pay-on-delivery",
+	authMiddleware,
+	podController.checkoutPayOnDelivery,
+);
 
 userRoutes.post(
 	"/checkout/naira/prepare",

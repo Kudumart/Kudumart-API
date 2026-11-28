@@ -4,6 +4,7 @@ import * as adminController from "../controllers/adminController";
 import * as homeController from "../controllers/homeController";
 import * as installmentController from "../controllers/installmentController";
 import * as platformSettingsController from "../controllers/platformSettingsController";
+import * as podController from "../controllers/podController";
 import adminAuthMiddleware from "../middlewares/adminAuthMiddleware";
 import {
 	adminUpdateProfileValidationRules,
@@ -1240,6 +1241,23 @@ adminRoutes.put(
 	"/settings/pickup",
 	adminAuthMiddleware,
 	platformSettingsController.updatePickupSettings,
+);
+
+// Platform Pay on Delivery configuration & payment collection confirmation
+adminRoutes.get(
+	"/settings/pod",
+	adminAuthMiddleware,
+	platformSettingsController.getPodSettings,
+);
+adminRoutes.put(
+	"/settings/pod",
+	adminAuthMiddleware,
+	platformSettingsController.updatePodSettings,
+);
+adminRoutes.post(
+	"/orders/:orderId/confirm-pod-payment",
+	adminAuthMiddleware,
+	podController.confirmPodPaymentAdmin,
 );
 
 export default adminRoutes; // Export the router

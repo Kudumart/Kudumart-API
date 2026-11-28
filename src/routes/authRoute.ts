@@ -229,4 +229,10 @@ authRoutes.get(
 	platformSettingsController.getPickupSettings,
 );
 
+// Public Pay on Delivery rules for checkout
+authRoutes.get(
+	"/pod-settings",
+	platformSettingsController.getPodSettings,
+);
+
 export default authRoutes; // Export the router

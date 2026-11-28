@@ -1,6 +1,7 @@
 // src/routes/userRoute.ts
 import { Router } from "express";
 import * as vendorController from "../controllers/vendorController";
+import * as podController from "../controllers/podController";
 import authMiddleware from "../middlewares/authMiddleware";
 import authorizeVendor from "../middlewares/authorizeVendor";
 import {
@@ -447,6 +448,13 @@ vendorRoutes.patch(
 	authMiddleware,
 	authorizeVendor,
 	vendorController.markServiceBookingAsCancelled,
+);
+
+vendorRoutes.post(
+	"/orders/:orderId/confirm-pod-payment",
+	authMiddleware,
+	authorizeVendor,
+	podController.confirmPodPaymentVendor,
 );
 
 export default vendorRoutes;
