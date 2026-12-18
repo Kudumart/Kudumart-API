@@ -122,6 +122,8 @@ userRoutes.get(
 	authMiddleware,
 	userController.calculateAliexpressDeliveryFee,
 );
+userRoutes.post("/coupons/validate", authMiddleware, userController.validateCoupon);
+
 userRoutes.post("/checkout", authMiddleware, userController.checkout);
 userRoutes.post(
 	"/checkout/pay-on-delivery",

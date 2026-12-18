@@ -15,6 +15,9 @@ class Order extends Model {
   public paymentStatus!: string;
   public podCollectedAt?: Date | null;
   public podCollectedBy?: string | null;
+  public couponId?: string | null;
+  public couponCode?: string | null;
+  public discountAmount?: number;
   public createdAt?: Date;
   public updatedAt?: Date;
 
@@ -93,6 +96,19 @@ const initModel = (sequelize: Sequelize) => {
       podCollectedBy: {
         type: DataTypes.STRING(120),
         allowNull: true,
+      },
+      couponId: {
+        type: DataTypes.UUID,
+        allowNull: true,
+      },
+      couponCode: {
+        type: DataTypes.STRING(40),
+        allowNull: true,
+      },
+      discountAmount: {
+        type: DataTypes.DECIMAL(12, 2),
+        allowNull: false,
+        defaultValue: 0,
       },
     },
     {

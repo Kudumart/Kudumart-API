@@ -16,6 +16,13 @@ import Admin from "../models/admin";
 import Notification from "../models/notification";
 import { AuthenticatedRequest } from "../types";
 import { getPodSettingsData } from "./platformSettingsController";
+import {
+	CouponError,
+	CouponLineItem,
+	recordCouponRedemption,
+	validateAndCalculateCoupon,
+	ValidatedCouponResult,
+} from "../services/coupon.service";
 
 function stateMatches(userState: string, allowedStates: string[]): boolean {
 	if (!allowedStates.length) return true;
@@ -37,6 +44,7 @@ export const checkoutPayOnDelivery = async (
 		deliveryOption = "customer",
 		deliveryFee = 0,
 		productCharges = 0,
+		couponCode,
 	} = req.body || {};
 
 	if (!userId) {
@@ -101,6 +109,7 @@ export const checkoutPayOnDelivery = async (
 
 		// Validate eligibility: Naira-only + dropship exclusion + stock check
 		let itemsSubtotal = new Decimal(0);
+		const couponLineItems: CouponLineItem[] = [];
 		for (const item of cartItems) {
 			const product: any = (item as any).product;
 			if (!product) {
@@ -139,7 +148,12 @@ export const checkoutPayOnDelivery = async (
 				product.discount_price && Number(product.discount_price) > 0
 					? new Decimal(product.discount_price)
 					: new Decimal(product.price || 0);
-			itemsSubtotal = itemsSubtotal.plus(unitPrice.times(item.quantity));
+			const lineTotal = unitPrice.times(item.quantity);
+			itemsSubtotal = itemsSubtotal.plus(lineTotal);
+			couponLineItems.push({
+				vendorId: product.vendorId || null,
+				lineTotal: lineTotal.toDecimalPlaces(2).toNumber(),
+			});
 		}
 
 		// Location / state check when delivering to customer address
@@ -162,10 +176,35 @@ export const checkoutPayOnDelivery = async (
 		const safeCharges = new Decimal(Math.max(0, Number(productCharges) || 0));
 		const safePodFee = new Decimal(Math.max(0, Number(podConfig.podFee) || 0));
 
-		const totalAmount = itemsSubtotal
-			.plus(safeCharges)
-			.plus(safeDeliveryFee)
-			.plus(safePodFee)
+		let validatedCoupon: ValidatedCouponResult | null = null;
+		let couponDiscount = new Decimal(0);
+		if (couponCode && String(couponCode).trim()) {
+			try {
+				validatedCoupon = await validateAndCalculateCoupon({
+					code: String(couponCode),
+					userId,
+					items: couponLineItems,
+					currency: "NGN",
+					transaction,
+				});
+				couponDiscount = new Decimal(validatedCoupon.discountAmount);
+			} catch (err: any) {
+				await transaction.rollback();
+				res.status(err instanceof CouponError ? err.statusCode : 400).json({
+					message: err?.message || "Invalid coupon code.",
+				});
+				return;
+			}
+		}
+
+		const totalAmount = Decimal.max(
+			0,
+			itemsSubtotal
+				.plus(safeCharges)
+				.plus(safeDeliveryFee)
+				.plus(safePodFee)
+				.minus(couponDiscount),
+		)
 			.toDecimalPlaces(2)
 			.toNumber();
 
@@ -196,9 +235,21 @@ export const checkoutPayOnDelivery = async (
 				shippingAddress: finalAddress,
 				paymentMethod: "pay_on_delivery",
 				paymentStatus: "pending_delivery",
+				couponId: validatedCoupon?.couponId || null,
+				couponCode: validatedCoupon?.code || null,
+				discountAmount: validatedCoupon?.discountAmount || 0,
 			},
 			{ transaction },
 		);
+
+		if (validatedCoupon) {
+			await recordCouponRedemption({
+				validated: validatedCoupon,
+				userId,
+				orderId: order.id,
+				transaction,
+			});
+		}
 
 		for (const item of cartItems) {
 			const product: any = (item as any).product;

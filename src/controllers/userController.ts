@@ -43,6 +43,13 @@ import SubscriptionPlan from "../models/subscriptionplan";
 import VendorSubscription from "../models/vendorsubscription";
 import SubCategory from "../models/subcategory";
 import Admin from "../models/admin";
+import {
+	CouponError,
+	CouponLineItem,
+	recordCouponRedemption,
+	validateAndCalculateCoupon,
+	ValidatedCouponResult,
+} from "../services/coupon.service";
 import Category from "../models/category";
 import SaveProduct from "../models/saveproduct";
 import ReviewProduct from "../models/reviewproduct";
@@ -2044,6 +2051,118 @@ export const calculateAliexpressDeliveryFee = async (
 	}
 };
 
+export const validateCoupon = async (
+	req: Request,
+	res: Response,
+): Promise<void> => {
+	try {
+		const userId = (req as AuthenticatedRequest).user?.id;
+		if (!userId) {
+			res.status(401).json({ message: "Authentication required" });
+			return;
+		}
+		const { code, cartItemIds } = (req.body || {}) as {
+			code?: string;
+			cartItemIds?: string[];
+		};
+		if (!code || !String(code).trim()) {
+			res.status(400).json({ message: "Please enter a coupon code." });
+			return;
+		}
+
+		const userCart = await Cart.findAll({
+			where: {
+				userId,
+				...(cartItemIds && cartItemIds.length > 0 ? { id: cartItemIds } : {}),
+			},
+			include: [
+				{
+					model: Product,
+					as: "product",
+					include: [
+						{
+							model: Store,
+							as: "store",
+							include: [
+								{
+									model: Currency,
+									as: "currency",
+									attributes: ["name", "symbol"],
+								},
+							],
+						},
+					],
+				},
+			],
+		});
+
+		if (!userCart.length) {
+			res.status(400).json({ message: "Your cart is empty." });
+			return;
+		}
+
+		const lineItems: CouponLineItem[] = [];
+		for (const cartItem of userCart) {
+			const product: any = cartItem.product;
+			if (!product) continue;
+			let unitPrice = new Decimal(0);
+			if (product.type === "in_stock") {
+				unitPrice = new Decimal(
+					(product.discount_price ?? 0) > 0
+						? product.discount_price ?? 0
+						: product.price ?? 0,
+				);
+			} else if (product.type === "dropship") {
+				const variant = product.variants?.find(
+					(v: any) => v.sku_id === cartItem.dropshipProductSkuId,
+				);
+				if (variant) {
+					unitPrice = new Decimal(
+						(variant.offer_sale_price ?? 0) > 0
+							? variant.offer_sale_price ?? 0
+							: variant.sku_price ?? 0,
+					);
+				}
+			}
+			lineItems.push({
+				vendorId: product.vendorId || null,
+				lineTotal: unitPrice.mul(cartItem.quantity).toDecimalPlaces(2).toNumber(),
+			});
+		}
+
+		const validated = await validateAndCalculateCoupon({
+			code: String(code),
+			userId,
+			items: lineItems,
+			currency: "NGN",
+		});
+
+		res.status(200).json({
+			message: `Coupon ${validated.code} applied!`,
+			data: {
+				couponId: validated.couponId,
+				code: validated.code,
+				name: validated.name,
+				discountType: validated.discountType,
+				discountValue: validated.discountValue,
+				scope: validated.scope,
+				marketName: validated.marketName,
+				vendorId: validated.vendorId,
+				eligibleAmount: validated.eligibleAmount,
+				discountAmount: validated.discountAmount,
+				currency: validated.currency,
+			},
+		});
+	} catch (error: any) {
+		if (error instanceof CouponError) {
+			res.status(error.statusCode).json({ message: error.message });
+			return;
+		}
+		logger.error(error);
+		res.status(500).json({ message: error?.message || "Could not validate coupon." });
+	}
+};
+
 export const prepareCheckoutNaira = async (
 	req: Request,
 	res: Response,
@@ -2053,10 +2172,11 @@ export const prepareCheckoutNaira = async (
 		// Optional "Buy It Now" support: when the client only wants to check
 		// out a specific cart item (or items) rather than the whole cart, it
 		// sends the cart item id(s) here and everything else is ignored.
-		const { cartItemIds, deliveryMethod = "delivery", useWallet = false } = req.body as {
+		const { cartItemIds, deliveryMethod = "delivery", useWallet = false, couponCode } = req.body as {
 			cartItemIds?: string[];
 			deliveryMethod?: "delivery" | "pickup";
 			useWallet?: boolean;
+			couponCode?: string;
 		};
 
 		const userCart = await Cart.findAll({
@@ -2143,6 +2263,7 @@ export const prepareCheckoutNaira = async (
 		// Calculate total price and validate inventory
 		let totalAmount = new Decimal(0);
 		let totalChargeAmount = new Decimal(0);
+		const couponLineItems: CouponLineItem[] = [];
 		for (const cartItem of userCart) {
 			const product = cartItem.product;
 			if (!product) {
@@ -2242,11 +2363,35 @@ export const prepareCheckoutNaira = async (
 			totalChargeAmount = totalChargeAmount
 				.plus(chargeAmount.mul(cartItem.quantity))
 				.toNearest(0.01);
+			couponLineItems.push({
+				vendorId: product.vendorId || null,
+				lineTotal: productPrice.mul(cartItem.quantity).toDecimalPlaces(2).toNumber(),
+			});
 
 			// totalAmount += product.price * cartItem.quantity;
 		}
 
 		totalAmount = totalAmount.plus(new Decimal(deliveryFee)).toNearest(0.01);
+
+		let validatedCoupon: ValidatedCouponResult | null = null;
+		let couponDiscount = 0;
+		if (couponCode && String(couponCode).trim()) {
+			try {
+				validatedCoupon = await validateAndCalculateCoupon({
+					code: String(couponCode),
+					userId: userId!,
+					items: couponLineItems,
+					currency: "NGN",
+				});
+				couponDiscount = validatedCoupon.discountAmount;
+				totalAmount = Decimal.max(0, totalAmount.minus(new Decimal(couponDiscount))).toNearest(0.01);
+			} catch (err: any) {
+				res.status(err instanceof CouponError ? err.statusCode : 400).json({
+					message: err?.message || "Invalid coupon code.",
+				});
+				return;
+			}
+		}
 
 		const totalNum = totalAmount.toNumber();
 		const walletBalance = Number(user.wallet || 0);
@@ -2263,7 +2408,10 @@ export const prepareCheckoutNaira = async (
 		const userAgent = String(req.headers["user-agent"] || "");
 		const isMobileClient = userAgent.includes("Dart") || (req.body as any)?.isMobile === true;
 
-		if (amountToPay === 0 && useWallet && walletDeduction > 0) {
+		if (amountToPay === 0 && couponDiscount > 0 && walletDeduction === 0) {
+			refId = `cpn_${uuidv4().substring(0, 8)}_${Date.now()}`;
+			paidWithWallet = true;
+		} else if (amountToPay === 0 && useWallet && walletDeduction > 0) {
 			refId = `wlt_${uuidv4().substring(0, 8)}_${Date.now()}`;
 			paidWithWallet = true;
 		} else {
@@ -2299,17 +2447,21 @@ export const prepareCheckoutNaira = async (
 			data: {
 				refId,
 				totalAmount: totalNum,
+				couponDiscount,
+				couponCode: validatedCoupon?.code || null,
 				walletBalance,
 				walletDeduction,
 				amountToPay,
 				paidWithWallet,
 				subTotalAmount: {
 					amount: totalAmount
+						.plus(new Decimal(couponDiscount))
 						.minus(new Decimal(deliveryFee))
 						.minus(totalChargeAmount)
 						.toNumber(),
 					totalChargeAmount: totalChargeAmount.toNumber(),
 					totalDeliveryFee: deliveryFee,
+					couponDiscount,
 				},
 				paystackDetails: paystack,
 			},
@@ -2435,6 +2587,7 @@ export const prepareCheckoutDollar = async (
 		// Calculate total price and validate inventory
 		let totalAmount = new Decimal(0);
 		let totalChargeAmount = new Decimal(0);
+		const couponLineItems: CouponLineItem[] = [];
 		for (const cartItem of userCart) {
 			const product = cartItem.product;
 			if (!product) {
@@ -2574,13 +2727,14 @@ export const prepareCheckoutDollar = async (
 
 export const checkout = async (req: Request, res: Response): Promise<void> => {
 	const userId = (req as AuthenticatedRequest).user?.id; // Get authenticated user ID
-	const { refId, shippingAddress, shippingAddressZipCode, cartItemIds, deliveryMethod = "delivery", useWallet = false } = req.body as {
+	const { refId, shippingAddress, shippingAddressZipCode, cartItemIds, deliveryMethod = "delivery", useWallet = false, couponCode } = req.body as {
 		refId: string;
 		shippingAddress: string;
 		shippingAddressZipCode?: string;
 		cartItemIds?: string[];
 		deliveryMethod?: "delivery" | "pickup";
 		useWallet?: boolean;
+		couponCode?: string;
 	};
 
 	if (!userId) {
@@ -2610,13 +2764,13 @@ export const checkout = async (req: Request, res: Response): Promise<void> => {
 	try {
 		let paymentData: any;
 
-		if (refId.startsWith("wlt_")) {
-			// Entirely funded from customer wallet
+		if (refId.startsWith("wlt_") || refId.startsWith("cpn_")) {
+			// Entirely funded from customer wallet or 100% coupon discount
 			paymentData = {
 				status: "success",
 				amount: 0,
 				currency: "NGN",
-				channel: "wallet",
+				channel: refId.startsWith("cpn_") ? "coupon" : "wallet",
 				transaction_date: new Date(),
 			};
 		} else {
@@ -2795,6 +2949,7 @@ export const checkout = async (req: Request, res: Response): Promise<void> => {
 
 		// Calculate total price and validate inventory
 		let totalAmount = 0;
+		const checkoutCouponItems: CouponLineItem[] = [];
 		for (const cartItem of cartItems) {
 			const product = cartItem.product;
 			if (!product) {
@@ -2883,6 +3038,10 @@ export const checkout = async (req: Request, res: Response): Promise<void> => {
 				.mul(cartItem.quantity)
 				.toNearest(0.01)
 				.toNumber();
+			checkoutCouponItems.push({
+				vendorId: product.vendorId || null,
+				lineTotal: productPrice.mul(cartItem.quantity).toDecimalPlaces(2).toNumber(),
+			});
 
 			// totalAmount += product.price * cartItem.quantity;
 		}
@@ -2893,8 +3052,29 @@ export const checkout = async (req: Request, res: Response): Promise<void> => {
 			.toNearest(0.01)
 			.toNumber();
 
+		let validatedCoupon: ValidatedCouponResult | null = null;
+		if (couponCode && String(couponCode).trim()) {
+			validatedCoupon = await validateAndCalculateCoupon({
+				code: String(couponCode),
+				userId,
+				items: checkoutCouponItems,
+				currency: "NGN",
+				transaction,
+			});
+			totalAmount = Decimal.max(
+				0,
+				new Decimal(totalAmount).minus(new Decimal(validatedCoupon.discountAmount)),
+			)
+				.toNearest(0.01)
+				.toNumber();
+		}
+
 		let walletAmountDeducted = 0;
-		if (refId.startsWith("wlt_")) {
+		if (refId.startsWith("cpn_")) {
+			if (totalAmount > 0) {
+				throw new Error("Coupon does not cover the full order total.");
+			}
+		} else if (refId.startsWith("wlt_")) {
 			// Entirely paid using KuduMart wallet
 			const currentWallet = Number(user.wallet || 0);
 			if (currentWallet < totalAmount) {
@@ -2960,9 +3140,21 @@ export const checkout = async (req: Request, res: Response): Promise<void> => {
 				refId,
 				shippingAddress: `${shippingAddress}, ${user.location?.city}, ${user.location?.state}, ${user.location?.country}`,
 				status: "pending",
+				couponId: validatedCoupon?.couponId || null,
+				couponCode: validatedCoupon?.code || null,
+				discountAmount: validatedCoupon?.discountAmount || 0,
 			},
 			{ transaction },
 		);
+
+		if (validatedCoupon) {
+			await recordCouponRedemption({
+				validated: validatedCoupon,
+				userId,
+				orderId: order.id,
+				transaction,
+			});
+		}
 
 		// Create order items and update product inventory
 		for (const cartItem of cartItems) {
