@@ -13,7 +13,8 @@ class CrmVendorReferral extends Model {
 
 const initModel = (sequelize: Sequelize) => CrmVendorReferral.init({
 	id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
-	campaignId: { type: DataTypes.UUID, allowNull: false },
+	// Null when a vendor signed up with a rep's code and the rep had no active campaign.
+	campaignId: { type: DataTypes.UUID, allowNull: true },
 	representativeId: { type: DataTypes.UUID, allowNull: false },
 	vendorId: { type: DataTypes.UUID, allowNull: false, unique: true },
 	referralCode: { type: DataTypes.STRING(30), allowNull: false },
@@ -23,6 +24,7 @@ const initModel = (sequelize: Sequelize) => CrmVendorReferral.init({
 	qualifiedAt: DataTypes.DATE,
 	firstOrderId: DataTypes.UUID,
 	notes: DataTypes.TEXT,
+	source: { type: DataTypes.ENUM("admin", "signup"), allowNull: false, defaultValue: "admin" },
 }, { sequelize, modelName: "CrmVendorReferral", tableName: "crm_vendor_referrals", timestamps: true });
 
 export default CrmVendorReferral;

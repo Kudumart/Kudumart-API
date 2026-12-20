@@ -8,6 +8,7 @@
     "start": "node dist/index.js",
     "dev": "nodemon src/index.ts && npm run sentry:sourcemaps",
     "test": "echo \"Error: no test specified\" && exit 1",
+    "test:crm": "node --test --require ts-node/register test/crmRepAuth.test.ts",
     "migrate": "ts-node -r tsconfig-paths/register ./node_modules/.bin/sequelize-cli db:migrate",
     "migrate:seeder": "ts-node -r tsconfig-paths/register ./node_modules/.bin/sequelize-cli db:seed:all",
     "sentry:sourcemaps": "sentry-cli sourcemaps inject --org green-mouse-technologies --project kudumart ./dist && sentry-cli sourcemaps upload --org green-mouse-technologies --project kudumart ./dist"

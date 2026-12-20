@@ -11,6 +11,11 @@ class CrmRepresentative extends Model {
 	public status!: "active" | "paused" | "inactive";
 	public bankInformation?: object;
 	public createdBy!: string;
+	public loginCodeHash?: string | null;
+	public loginCodeExpiresAt?: Date | null;
+	public loginCodeAttempts!: number;
+	public loginCodeSentAt?: Date | null;
+	public lastLoginAt?: Date | null;
 
 	static associate(models: any) {
 		this.belongsTo(models.Admin, { as: "creator", foreignKey: "createdBy" });
@@ -32,7 +37,20 @@ const initModel = (sequelize: Sequelize) => CrmRepresentative.init({
 	status: { type: DataTypes.ENUM("active", "paused", "inactive"), allowNull: false, defaultValue: "active" },
 	bankInformation: DataTypes.JSON,
 	createdBy: { type: DataTypes.UUID, allowNull: false },
-}, { sequelize, modelName: "CrmRepresentative", tableName: "crm_representatives", timestamps: true });
+	loginCodeHash: { type: DataTypes.STRING(128), allowNull: true },
+	loginCodeExpiresAt: { type: DataTypes.DATE, allowNull: true },
+	loginCodeAttempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+	loginCodeSentAt: { type: DataTypes.DATE, allowNull: true },
+	lastLoginAt: { type: DataTypes.DATE, allowNull: true },
+}, {
+	sequelize,
+	modelName: "CrmRepresentative",
+	tableName: "crm_representatives",
+	timestamps: true,
+	// Never send sign-in code data to clients (admin CRM lists included).
+	defaultScope: { attributes: { exclude: ["loginCodeHash", "loginCodeExpiresAt", "loginCodeAttempts", "loginCodeSentAt"] } },
+	scopes: { auth: { attributes: { include: ["loginCodeHash", "loginCodeExpiresAt", "loginCodeAttempts", "loginCodeSentAt"] } } },
+});
 
 export default CrmRepresentative;
 export { initModel };

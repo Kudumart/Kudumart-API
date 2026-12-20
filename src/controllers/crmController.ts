@@ -113,17 +113,21 @@ export const listRepresentatives = async (req: Request, res: Response) => {
 	} catch (error) { fail(res, error); }
 };
 
+// Only these fields are writable by admins. Sign-in code columns and createdBy are never taken from the body.
+const REP_WRITABLE_FIELDS = ["firstName", "lastName", "email", "phoneNumber", "region", "status", "bankInformation", "referralCode"] as const;
+const pickRepFields = (body: any): Record<string, any> => Object.fromEntries(REP_WRITABLE_FIELDS.filter((field) => body?.[field] !== undefined).map((field) => [field, body[field]]));
+
 export const createRepresentative = async (req: AdminRequest, res: Response) => {
 	try {
 		const missing = required(req.body, ["firstName", "lastName", "email"]); if (missing.length) return res.status(422).json({ message: `Required fields: ${missing.join(", ")}` });
 		const referralCode = String(req.body.referralCode || `REP-${Math.random().toString(36).slice(2, 8)}`).toUpperCase();
-		const representative = await CrmRepresentative.create({ ...req.body, email: String(req.body.email).trim().toLowerCase(), referralCode, createdBy: req.adminId });
+		const representative = await CrmRepresentative.create({ ...pickRepFields(req.body), email: String(req.body.email).trim().toLowerCase(), referralCode, createdBy: req.adminId });
 		res.status(201).json({ message: "Representative created", data: representative });
 	} catch (error: any) { if (error?.name === "SequelizeUniqueConstraintError") return res.status(409).json({ message: "Email or referral code already exists" }); fail(res, error); }
 };
 
 export const updateRepresentative = async (req: Request, res: Response) => {
-	try { const representative = await CrmRepresentative.findByPk(String(req.params.representativeId)); if (!representative) return res.status(404).json({ message: "Representative not found" }); await representative.update(req.body); res.json({ message: "Representative updated", data: representative }); } catch (error) { fail(res, error); }
+	try { const representative = await CrmRepresentative.findByPk(String(req.params.representativeId)); if (!representative) return res.status(404).json({ message: "Representative not found" }); const changes = pickRepFields(req.body); if (changes.email) changes.email = String(changes.email).trim().toLowerCase(); if (changes.referralCode) changes.referralCode = String(changes.referralCode).trim().toUpperCase(); await representative.update(changes); res.json({ message: "Representative updated", data: representative }); } catch (error) { fail(res, error); }
 };
 
 export const assignRepresentative = async (req: Request, res: Response) => {

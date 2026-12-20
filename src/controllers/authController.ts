@@ -18,6 +18,7 @@ import {
 } from "../utils/helpers";
 import Admin from "../models/admin";
 import Role from "../models/role";
+import { attributeVendorSignup, findActiveRepByReferralCode } from "../services/crmReferral.service";
 import SubscriptionPlan from "../models/subscriptionplan";
 import VendorSubscription from "../models/vendorsubscription";
 import UserNotificationSetting from "../models/usernotificationsetting";
@@ -40,7 +41,7 @@ export const vendorRegister = async (
 	req: Request,
 	res: Response,
 ): Promise<void> => {
-	const { email, password, firstName, lastName, phoneNumber, platform } =
+	const { email, password, firstName, lastName, phoneNumber, platform, referralCode } =
 		req.body;
 
 	try {
@@ -61,6 +62,14 @@ export const vendorRegister = async (
 		const existingPhoneNumber = await User.findOne({ where: { phoneNumber } });
 		if (existingPhoneNumber) {
 			res.status(400).json({ message: "Phone number already in use" });
+			return;
+		}
+
+		// Optional field-rep referral code. Checked before the account exists so
+		// the vendor can correct a typo instead of losing the attribution.
+		const referringRep = referralCode ? await findActiveRepByReferralCode(referralCode) : null;
+		if (referralCode && !referringRep) {
+			res.status(400).json({ message: "Referral code not recognised. Check it or leave it blank." });
 			return;
 		}
 
@@ -100,6 +109,8 @@ export const vendorRegister = async (
 			endDate,
 			isActive: true,
 		});
+
+		if (referringRep) await attributeVendorSignup(newUser.id, referringRep);
 
 		// Create default notification settings for the user
 		await UserNotificationSetting.create({
@@ -884,6 +895,7 @@ export const handleGoogleAuth = async (
 			accountType,
 			fcmToken,
 			providerId,
+			referralCode,
 		} = req.body;
 
 		if (!firstName || !lastName || !email || !accountType || !providerId) {
@@ -900,6 +912,13 @@ export const handleGoogleAuth = async (
 		let user = await User.findOne({ where: { email } });
 
 		if (!user) {
+			const referringRep =
+				accountType === "Vendor" && referralCode ? await findActiveRepByReferralCode(referralCode) : null;
+			if (accountType === "Vendor" && referralCode && !referringRep) {
+				res.status(400).json({ message: "Referral code not recognised. Check it or leave it blank." });
+				return;
+			}
+
 			// Create a new user
 			user = await User.create({
 				email,
@@ -912,6 +931,7 @@ export const handleGoogleAuth = async (
 				googleId: providerId, // Storing provider ID as Google ID
 				email_verified_at: new Date(),
 			});
+			if (referringRep) await attributeVendorSignup(user.id, referringRep);
 		} else {
 			await User.update(
 				{
