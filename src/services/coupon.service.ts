@@ -23,6 +23,24 @@ export interface ValidatedCouponResult {
 	currency: string;
 }
 
+// The CRM (web and mobile) sets coupon dates as plain days ("2026-12-31"),
+// stored as midnight UTC. Treat them as whole days in Lagos time (WAT, UTC+1,
+// no daylight saving): valid from the start of the start day to the end of the
+// end day. Without this a coupon "ending 31 Dec" stopped at 01:00 on 31 Dec.
+const WAT_OFFSET_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Midnight WAT at the start of the coupon's start day. */
+export function couponStartsAt(startsAt: Date | string): Date {
+	const watDay = Math.floor((new Date(startsAt).getTime() + WAT_OFFSET_MS) / DAY_MS);
+	return new Date(watDay * DAY_MS - WAT_OFFSET_MS);
+}
+
+/** The last millisecond (WAT) of the coupon's end day. */
+export function couponEndsAt(endsAt: Date | string): Date {
+	return new Date(couponStartsAt(endsAt).getTime() + DAY_MS - 1);
+}
+
 export class CouponError extends Error {
 	public statusCode: number;
 	constructor(message: string, statusCode = 400) {
@@ -68,10 +86,10 @@ export async function validateAndCalculateCoupon({
 	}
 
 	const now = new Date();
-	if (coupon.startsAt && new Date(coupon.startsAt) > now) {
+	if (coupon.startsAt && couponStartsAt(coupon.startsAt) > now) {
 		throw new CouponError("This coupon is not active yet.");
 	}
-	if (coupon.endsAt && new Date(coupon.endsAt) < now) {
+	if (coupon.endsAt && couponEndsAt(coupon.endsAt) < now) {
 		throw new CouponError("This coupon has expired.");
 	}
 
