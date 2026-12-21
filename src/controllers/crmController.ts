@@ -108,7 +108,7 @@ export const updateCampaign = async (req: Request, res: Response) => {
 export const listRepresentatives = async (req: Request, res: Response) => {
 	try {
 		const where: any = {}; if (req.query.status) where.status = req.query.status; if (req.query.search) where[Op.or] = [{ firstName: { [Op.like]: `%${req.query.search}%` } }, { lastName: { [Op.like]: `%${req.query.search}%` } }, { email: { [Op.like]: `%${req.query.search}%` } }];
-		const result = await CrmRepresentative.findAndCountAll({ where, ...page(req), order: [["createdAt", "DESC"]], attributes: { include: [[fn("COUNT", col("referrals.id")), "vendorCount"]] }, include: [{ model: CrmVendorReferral, as: "referrals", attributes: [] }], group: ["CrmRepresentative.id"], distinct: true });
+		const result = await CrmRepresentative.findAndCountAll({ where, ...page(req), order: [["createdAt", "DESC"]], attributes: { include: [[fn("COUNT", col("referrals.id")), "vendorCount"]] }, include: [{ model: CrmVendorReferral, as: "referrals", attributes: [] }], group: ["CrmRepresentative.id"], distinct: true, subQuery: false }); // subQuery:false keeps the referrals join in the same query as COUNT(referrals.id); with limit Sequelize otherwise pages in a subquery that lacks the join
 		res.json(paginated(result.rows, Array.isArray(result.count) ? result.count.length : result.count, req));
 	} catch (error) { fail(res, error); }
 };
